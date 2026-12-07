@@ -82,15 +82,26 @@ class MusicController(private val context: Context) {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 mediaItem?.let { item ->
                     val metadata = item.mediaMetadata
+                    val localUri = item.localConfiguration?.uri
+                    val uriStr = localUri?.toString() ?: item.requestMetadata.mediaUri?.toString() ?: ""
+                    val isLocalFile = localUri?.scheme == "content" ||
+                        localUri?.scheme == "file" ||
+                        !item.mediaId.startsWith("yt_")
+                    val ytId = if (item.mediaId.startsWith("yt_")) {
+                        item.mediaId.removePrefix("yt_")
+                    } else null
+
                     _currentSong.value = Song(
                         id = item.mediaId,
                         title = metadata.title?.toString() ?: "Unknown Title",
                         artist = metadata.artist?.toString() ?: "Unknown Artist",
                         album = metadata.albumTitle?.toString() ?: "",
-                        mediaUri = item.requestMetadata.mediaUri?.toString() ?: "",
+                        mediaUri = uriStr,
                         artworkUri = metadata.artworkUri?.toString(),
                         durationMs = mediaController?.duration?.coerceAtLeast(0L) ?: 0L,
-                        isLocal = !item.mediaId.startsWith("yt_")
+                        isLocal = isLocalFile,
+                        isDownloaded = isLocalFile,
+                        youtubeVideoId = ytId
                     )
                 }
             }

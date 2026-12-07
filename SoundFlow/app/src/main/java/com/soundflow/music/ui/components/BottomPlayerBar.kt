@@ -7,8 +7,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
@@ -30,6 +33,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import com.soundflow.music.data.model.Song
+import com.soundflow.music.ui.theme.AccentRed
 import com.soundflow.music.ui.theme.DarkSurface
 import com.soundflow.music.ui.theme.DarkSurfaceVariant
 import com.soundflow.music.ui.theme.PurplePrimary
@@ -44,13 +48,16 @@ fun BottomPlayerBar(
     duration: Long,
     isShuffleEnabled: Boolean,
     repeatMode: Int,
+    isCurrentFavorite: Boolean,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrev: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onToggleShuffle: () -> Unit,
     onSkipRandomOnce: () -> Unit,
-    onCycleRepeat: () -> Unit
+    onCycleRepeat: () -> Unit,
+    onToggleFavorite: (Song) -> Unit,
+    onAddToPlaylist: (Song) -> Unit
 ) {
     if (currentSong == null) return
 
@@ -103,27 +110,31 @@ fun BottomPlayerBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = if (isShuffleEnabled) "${currentSong.artist} • Acak ON" else currentSong.artist,
-                        color = if (isShuffleEnabled) PurplePrimary else TextSecondary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SourceStatusBadge(isLocal = currentSong.isLocal)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isShuffleEnabled) "${currentSong.artist} • Acak" else currentSong.artist,
+                            color = if (isShuffleEnabled) PurplePrimary else TextSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 // Tombol Next Acak Sekali langsung di Mini Player
-                IconButton(onClick = onSkipRandomOnce) {
+                IconButton(onClick = onSkipRandomOnce, modifier = Modifier.size(38.dp)) {
                     Icon(
                         imageVector = Icons.Default.Casino,
                         contentDescription = "Next Acak Sekali",
                         tint = TextSecondary,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
 
                 // Tombol Play / Pause
-                IconButton(onClick = onTogglePlayPause) {
+                IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(38.dp)) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                         contentDescription = "Play/Pause",
@@ -132,7 +143,7 @@ fun BottomPlayerBar(
                 }
 
                 // Tombol Next
-                IconButton(onClick = onSkipNext) {
+                IconButton(onClick = onSkipNext, modifier = Modifier.size(38.dp)) {
                     Icon(
                         imageVector = Icons.Default.SkipNext,
                         contentDescription = "Next",
@@ -169,11 +180,7 @@ fun BottomPlayerBar(
                         TextButton(onClick = { showFullPlayer = false }) {
                             Text("Tutup", color = PurplePrimary, fontSize = 16.sp)
                         }
-                        Text(
-                            text = if (currentSong.isLocal) "Lagu Lokal (Offline)" else "Streaming YouTube",
-                            color = TextSecondary,
-                            fontSize = 13.sp
-                        )
+                        SourceStatusBadge(isLocal = currentSong.isLocal)
                     }
 
                     // Cover Art Besar
@@ -181,32 +188,53 @@ fun BottomPlayerBar(
                         model = currentSong.artworkUri ?: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=400",
                         contentDescription = "Album Art",
                         modifier = Modifier
-                            .size(260.dp)
+                            .size(250.dp)
                             .clip(RoundedCornerShape(20.dp)),
                         contentScale = ContentScale.Crop
                     )
 
-                    // Info Judul & Artis
-                    Column(
+                    // Info Judul, Artis + Tombol Favorit & Tambah Playlist
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = currentSong.title,
-                            color = TextPrimary,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = currentSong.artist,
-                            color = TextSecondary,
-                            fontSize = 15.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = currentSong.title,
+                                color = TextPrimary,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = currentSong.artist,
+                                color = TextSecondary,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        IconButton(onClick = { onToggleFavorite(currentSong) }) {
+                            Icon(
+                                imageVector = if (isCurrentFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = "Favorit",
+                                tint = if (isCurrentFavorite) AccentRed else TextSecondary
+                            )
+                        }
+
+                        IconButton(onClick = {
+                            showFullPlayer = false
+                            onAddToPlaylist(currentSong)
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.PlaylistAdd,
+                                contentDescription = "Tambah ke Playlist",
+                                tint = PurplePrimary
+                            )
+                        }
                     }
 
                     // Seekbar & Durasi
@@ -341,7 +369,7 @@ fun BottomPlayerBar(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                 }
             }
         }

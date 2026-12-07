@@ -1,6 +1,7 @@
 package com.soundflow.music.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,7 +14,10 @@ import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.*
@@ -33,6 +37,7 @@ import coil.compose.AsyncImage
 import com.soundflow.music.data.model.Song
 import com.soundflow.music.ui.CheckStatus
 import com.soundflow.music.ui.StreamItemStatus
+import com.soundflow.music.ui.components.SourceStatusBadge
 import com.soundflow.music.ui.theme.AccentGreen
 import com.soundflow.music.ui.theme.AccentRed
 import com.soundflow.music.ui.theme.DarkSurfaceVariant
@@ -41,25 +46,38 @@ import com.soundflow.music.ui.theme.PurplePrimary
 import com.soundflow.music.ui.theme.TextPrimary
 import com.soundflow.music.ui.theme.TextSecondary
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StreamScreen(
     searchResults: List<Song>,
     recommendedSongs: List<Song>,
+    favoriteIds: Set<String>,
     isSearching: Boolean,
     downloadStatus: Map<String, String>,
     streamStatus: Map<String, StreamItemStatus>,
+    screeningProgress: Pair<Int, Int>?,
+    onlyPlayableFilter: Boolean,
+    onToggleOnlyPlayable: () -> Unit,
     onSearch: (String) -> Unit,
     onCheckStream: (Song) -> Unit,
     onPlayStream: (List<Song>, Song) -> Unit,
     onPlayRandomOnce: (List<Song>) -> Unit,
     onPlayShuffleAll: (List<Song>) -> Unit,
+    onToggleFavorite: (Song) -> Unit,
+    onAddToPlaylist: (Song) -> Unit,
     onDownload: (Song) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    val displayList = if (searchResults.isNotEmpty()) searchResults else recommendedSongs
+    val rawList = if (searchResults.isNotEmpty()) searchResults else recommendedSongs
     val listTitle = if (searchResults.isNotEmpty()) "Hasil Pencarian" else "🔥 Rekomendasi Lagu Populer"
+
+    val playableCount = rawList.count { streamStatus[it.id]?.checkStatus == CheckStatus.PLAYABLE }
+    val displayList = remember(rawList, streamStatus, onlyPlayableFilter) {
+        if (!onlyPlayableFilter) rawList
+        else rawList.filter { streamStatus[it.id]?.checkStatus == CheckStatus.PLAYABLE }
+    }
 
     Column(
         modifier = Modifier
@@ -104,15 +122,59 @@ fun StreamScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        Text(
-            text = listTitle,
-            color = TextPrimary,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold
-        )
+        // Header judul + Chip Filter "Hanya Bisa Diputar"
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = listTitle,
+                color = TextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            FilterChip(
+                selected = onlyPlayableFilter,
+                onClick = onToggleOnlyPlayable,
+                label = {
+                    Text(
+                        text = if (onlyPlayableFilter) "Siap ($playableCount) ✓" else "Filter Siap ($playableCount)",
+                        fontSize = 11.sp
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = AccentGreen.copy(alpha = 0.25f),
+                    selectedLabelColor = AccentGreen,
+                    labelColor = TextSecondary
+                )
+            )
+        }
+
+        // Bar status Auto-Screening otomatis
+        if (screeningProgress != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(13.dp),
+                    strokeWidth = 2.dp,
+                    color = PurpleAccent
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Auto-screening lagu yang bisa diputar... (${screeningProgress.first}/${screeningProgress.second})",
+                    color = PurpleAccent,
+                    fontSize = 11.sp
+                )
+            }
+        }
 
         if (displayList.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -151,9 +213,8 @@ fun StreamScreen(
                     Text("Shuffle Acak", color = Color.White, fontSize = 12.sp)
                 }
             }
+            Spacer(modifier = Modifier.height(8.dp))
         }
-
-        Spacer(modifier = Modifier.height(8.dp))
 
         if (isSearching) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -162,7 +223,17 @@ fun StreamScreen(
         } else if (displayList.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Belum ada lagu", color = TextSecondary, fontSize = 15.sp)
+                    Text(
+                        text = if (onlyPlayableFilter) "Belum ada lagu yang lolos screening" else "Belum ada lagu",
+                        color = TextSecondary,
+                        fontSize = 14.sp
+                    )
+                    if (onlyPlayableFilter) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        TextButton(onClick = onToggleOnlyPlayable) {
+                            Text("Tampilkan Semua", color = PurplePrimary)
+                        }
+                    }
                 }
             }
         } else {
@@ -174,6 +245,7 @@ fun StreamScreen(
                 items(displayList) { song ->
                     val dlStatus = downloadStatus[song.id]
                     val itemStatus = streamStatus[song.id] ?: StreamItemStatus()
+                    val isFav = favoriteIds.contains(song.id)
 
                     Surface(
                         modifier = Modifier
@@ -182,143 +254,214 @@ fun StreamScreen(
                             .clickable { onPlayStream(displayList, song) },
                         color = DarkSurfaceVariant
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(10.dp)
                         ) {
-                            AsyncImage(
-                                model = song.artworkUri,
-                                contentDescription = null,
-                                modifier = Modifier
-                                    .size(50.dp)
-                                    .clip(RoundedCornerShape(6.dp)),
-                                contentScale = ContentScale.Crop
-                            )
-
-                            Spacer(modifier = Modifier.width(10.dp))
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = song.title,
-                                    color = TextPrimary,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${song.artist} • ${song.durationFormatted}",
-                                    color = TextSecondary,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-
-                                // Tampilkan status download atau status hasil Cek stream
-                                if (dlStatus != null) {
-                                    Text(
-                                        text = dlStatus,
-                                        color = AccentGreen,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                } else if (itemStatus.message != null) {
-                                    val statusColor = when (itemStatus.checkStatus) {
-                                        CheckStatus.PLAYABLE -> AccentGreen
-                                        CheckStatus.UNAVAILABLE -> AccentRed
-                                        CheckStatus.CHECKING -> PurpleAccent
-                                        CheckStatus.IDLE -> TextSecondary
-                                    }
-                                    Text(
-                                        text = itemStatus.message,
-                                        color = statusColor,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.width(6.dp))
-
-                            // Tombol CEK stream (tanpa download!)
-                            OutlinedButton(
-                                onClick = { onCheckStream(song) },
-                                enabled = itemStatus.checkStatus != CheckStatus.CHECKING,
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    when (itemStatus.checkStatus) {
-                                        CheckStatus.PLAYABLE -> AccentGreen
-                                        CheckStatus.UNAVAILABLE -> AccentRed
-                                        else -> PurplePrimary
-                                    }
-                                ),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                modifier = Modifier.height(32.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                when (itemStatus.checkStatus) {
-                                    CheckStatus.CHECKING -> {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(14.dp),
-                                            strokeWidth = 2.dp,
-                                            color = PurplePrimary
-                                        )
-                                    }
-                                    CheckStatus.PLAYABLE -> {
-                                        Icon(
-                                            imageVector = Icons.Default.CheckCircle,
-                                            contentDescription = "Bisa diputar",
-                                            tint = AccentGreen,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Text("OK", color = AccentGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                    CheckStatus.UNAVAILABLE -> {
-                                        Icon(
-                                            imageVector = Icons.Default.ErrorOutline,
-                                            contentDescription = "Gagal",
-                                            tint = AccentRed,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Text("Cek", color = AccentRed, fontSize = 11.sp)
-                                    }
-                                    CheckStatus.IDLE -> {
-                                        Icon(
-                                            imageVector = Icons.Default.FactCheck,
-                                            contentDescription = "Cek Stream",
-                                            tint = PurplePrimary,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Text("Cek", color = TextPrimary, fontSize = 11.sp)
+                                AsyncImage(
+                                    model = song.artworkUri,
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(50.dp)
+                                        .clip(RoundedCornerShape(6.dp)),
+                                    contentScale = ContentScale.Crop
+                                )
+
+                                Spacer(modifier = Modifier.width(10.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = song.title,
+                                        color = TextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${song.artist} • ${song.durationFormatted}",
+                                        color = TextSecondary,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    // Baris status: Badge Online + Hasil Auto-Screening
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        SourceStatusBadge(isLocal = false)
+
+                                        if (dlStatus != null) {
+                                            Text(
+                                                text = dlStatus,
+                                                color = AccentGreen,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        } else {
+                                            ScreeningStatusBadge(
+                                                status = itemStatus,
+                                                onRetry = { onCheckStream(song) }
+                                            )
+                                        }
                                     }
                                 }
                             }
 
-                            // Tombol Download Offline
-                            IconButton(
-                                onClick = { onDownload(song) },
-                                modifier = Modifier.size(38.dp)
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            // Baris tombol aksi jelas: Favorit, Tambah Playlist, Cek Ulang, Download
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Download,
-                                    contentDescription = "Download Offline",
-                                    tint = PurplePrimary,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                                IconButton(
+                                    onClick = { onToggleFavorite(song) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                        contentDescription = "Favorit",
+                                        tint = if (isFav) AccentRed else TextSecondary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = { onAddToPlaylist(song) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PlaylistAdd,
+                                        contentDescription = "Tambah ke Playlist",
+                                        tint = PurplePrimary,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = { onCheckStream(song) },
+                                    enabled = itemStatus.checkStatus != CheckStatus.CHECKING,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = "Cek Ulang Stream",
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = { onDownload(song) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Download,
+                                        contentDescription = "Download jadi Offline",
+                                        tint = AccentGreen,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ScreeningStatusBadge(
+    status: StreamItemStatus,
+    onRetry: () -> Unit
+) {
+    when (status.checkStatus) {
+        CheckStatus.CHECKING -> {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(PurplePrimary.copy(alpha = 0.16f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(10.dp),
+                    strokeWidth = 1.5.dp,
+                    color = PurpleAccent
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = status.message ?: "Mengecek...",
+                    color = PurpleAccent,
+                    fontSize = 10.sp
+                )
+            }
+        }
+        CheckStatus.PLAYABLE -> {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(AccentGreen.copy(alpha = 0.16f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = null,
+                    tint = AccentGreen,
+                    modifier = Modifier.size(11.dp)
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+                Text(
+                    text = status.message ?: "Bisa diputar ✓",
+                    color = AccentGreen,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+        CheckStatus.UNAVAILABLE -> {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(AccentRed.copy(alpha = 0.16f))
+                    .clickable(onClick = onRetry)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ErrorOutline,
+                    contentDescription = null,
+                    tint = AccentRed,
+                    modifier = Modifier.size(11.dp)
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+                Text(
+                    text = "Tidak bisa diputar (tap cek)",
+                    color = AccentRed,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+        CheckStatus.IDLE -> {
+            Text(
+                text = "Menunggu screening...",
+                color = TextSecondary,
+                fontSize = 10.sp
+            )
         }
     }
 }

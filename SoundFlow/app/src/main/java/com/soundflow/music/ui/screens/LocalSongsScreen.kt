@@ -8,8 +8,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.*
@@ -25,6 +28,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.soundflow.music.data.model.Song
+import com.soundflow.music.ui.components.SourceStatusBadge
+import com.soundflow.music.ui.theme.AccentRed
 import com.soundflow.music.ui.theme.DarkSurfaceVariant
 import com.soundflow.music.ui.theme.PurplePrimary
 import com.soundflow.music.ui.theme.TextPrimary
@@ -33,11 +38,14 @@ import com.soundflow.music.ui.theme.TextSecondary
 @Composable
 fun LocalSongsScreen(
     songs: List<Song>,
+    favoriteIds: Set<String>,
     isScanning: Boolean,
     onRefreshScan: () -> Unit,
     onSongClick: (List<Song>, Song) -> Unit,
     onPlayRandomOnce: (List<Song>) -> Unit,
-    onPlayShuffleAll: (List<Song>) -> Unit
+    onPlayShuffleAll: (List<Song>) -> Unit,
+    onToggleFavorite: (Song) -> Unit,
+    onAddToPlaylist: (Song) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
 
@@ -61,7 +69,7 @@ fun LocalSongsScreen(
             value = searchQuery,
             onValueChange = { searchQuery = it },
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Cari lagu di HP...", color = TextSecondary) },
+            placeholder = { Text("Cari lagu offline di HP...", color = TextSecondary) },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             colors = OutlinedTextFieldDefaults.colors(
@@ -84,7 +92,7 @@ fun LocalSongsScreen(
                 Icon(Icons.Default.FilterList, contentDescription = null, tint = PurplePrimary, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "${filteredSongs.size} lagu (Filter WA/Notif aktif)",
+                    text = "${filteredSongs.size} lagu offline (Filter WA aktif)",
                     color = TextSecondary,
                     fontSize = 12.sp
                 )
@@ -159,7 +167,14 @@ fun LocalSongsScreen(
                 contentPadding = PaddingValues(bottom = 90.dp)
             ) {
                 items(filteredSongs) { song ->
-                    SongItemRow(song = song, onClick = { onSongClick(filteredSongs, song) })
+                    val isFav = favoriteIds.contains(song.id)
+                    SongItemRow(
+                        song = song,
+                        isFavorite = isFav,
+                        onClick = { onSongClick(filteredSongs, song) },
+                        onToggleFavorite = { onToggleFavorite(song) },
+                        onAddToPlaylist = { onAddToPlaylist(song) }
+                    )
                 }
             }
         }
@@ -167,7 +182,13 @@ fun LocalSongsScreen(
 }
 
 @Composable
-fun SongItemRow(song: Song, onClick: () -> Unit) {
+fun SongItemRow(
+    song: Song,
+    isFavorite: Boolean,
+    onClick: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onAddToPlaylist: () -> Unit
+) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -178,7 +199,7 @@ fun SongItemRow(song: Song, onClick: () -> Unit) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(10.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             AsyncImage(
@@ -190,7 +211,7 @@ fun SongItemRow(song: Song, onClick: () -> Unit) {
                 contentScale = ContentScale.Crop
             )
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -201,12 +222,41 @@ fun SongItemRow(song: Song, onClick: () -> Unit) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = "${song.artist} • ${song.durationFormatted}",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SourceStatusBadge(isLocal = true)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "${song.artist} • ${song.durationFormatted}",
+                        color = TextSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onToggleFavorite,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    contentDescription = "Favorit",
+                    tint = if (isFavorite) AccentRed else TextSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onAddToPlaylist,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlaylistAdd,
+                    contentDescription = "Tambah ke Playlist",
+                    tint = PurplePrimary,
+                    modifier = Modifier.size(22.dp)
                 )
             }
         }

@@ -20,13 +20,19 @@ data class StreamCheckResult(
 /**
  * Service pencarian lagu dan resolusi URL audio YouTube
  * menggunakan YouTube InnerTube API resmi (cepat & stabil)
- * serta resolver audio stream via Invidious & Piped backend + verifikasi stream.
+ * serta resolver audio stream via Invidious & Piped backend + auto-screening cerdas.
  */
 class YouTubeService {
 
-    private val client = OkHttpClient.Builder()
+    private val searchClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
+        .build()
+
+    // Client dengan timeout lebih pendek agar auto-screening cepat dan tidak macet
+    private val screenClient = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
         .build()
 
     // Resolver Invidious (/api/v1/videos/{id})
@@ -45,9 +51,19 @@ class YouTubeService {
         "https://pipedapi.leptons.xyz"
     )
 
-    // Cache sementara URL stream yang sudah lolos cek (30 menit)
+    // Cache sementara URL stream yang sudah lolos screening (30 menit)
     private val resolvedUrlCache = ConcurrentHashMap<String, Pair<String, Long>>()
     private val cacheTtlMs = 30 * 60 * 1000L
+
+    // Ingat resolver yang baru berhasil & hindari sementara resolver yang mati (2 menit)
+    @Volatile
+    private var lastWorkingInvidious: String? = null
+
+    @Volatile
+    private var lastWorkingPiped: String? = null
+
+    private val deadResolvers = ConcurrentHashMap<String, Long>()
+    private val deadCooldownMs = 2 * 60 * 1000L
 
     /**
      * Pencarian YouTube resmi via InnerTube API
@@ -74,7 +90,7 @@ class YouTubeService {
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
                 .build()
 
-            client.newCall(request).execute().use { response ->
+            searchClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use
 
                 val responseStr = response.body?.string() ?: return@use
@@ -141,56 +157,63 @@ class YouTubeService {
     }
 
     /**
-     * Cek apakah stream audio bisa diputar TANPA mengunduh lagunya.
-     * Hanya mengambil URL stream + ping 1KB pertama untuk memastikan bisa di-play.
+     * Cek & screening apakah stream audio bisa diputar TANPA mengunduh lagunya.
      */
-    suspend fun checkStreamPlayable(videoId: String): StreamCheckResult = withContext(Dispatchers.IO) {
-        val streamUrl = resolveAudioStreamUrl(videoId, forceRefresh = true)
-            ?: return@withContext StreamCheckResult(
-                isPlayable = false,
-                streamUrl = null,
-                message = "Tidak bisa diputar (server stream gagal)"
-            )
-
-        try {
-            val testRequest = Request.Builder()
-                .url(streamUrl)
-                .header("User-Agent", "SoundFlow-Android/1.0")
-                .header("Range", "bytes=0-1023")
-                .get()
-                .build()
-
-            client.newCall(testRequest).execute().use { response ->
-                if (response.isSuccessful) {
-                    resolvedUrlCache[videoId] = Pair(streamUrl, System.currentTimeMillis())
-                    StreamCheckResult(
-                        isPlayable = true,
-                        streamUrl = streamUrl,
-                        message = "Bisa diputar ✓"
-                    )
-                } else {
-                    resolvedUrlCache.remove(videoId)
-                    StreamCheckResult(
-                        isPlayable = false,
-                        streamUrl = null,
-                        message = "Tidak bisa diputar (HTTP ${response.code})"
-                    )
-                }
+    suspend fun checkStreamPlayable(videoId: String, forceRefresh: Boolean = false): StreamCheckResult =
+        withContext(Dispatchers.IO) {
+            if (forceRefresh) {
+                deadResolvers.clear()
             }
-        } catch (e: Exception) {
-            resolvedUrlCache.remove(videoId)
-            StreamCheckResult(
-                isPlayable = false,
-                streamUrl = null,
-                message = "Tidak bisa diputar (koneksi gagal)"
-            )
+            val streamUrl = resolveAudioStreamUrl(videoId, forceRefresh = forceRefresh, fastMode = !forceRefresh)
+                ?: return@withContext StreamCheckResult(
+                    isPlayable = false,
+                    streamUrl = null,
+                    message = "Tidak bisa diputar"
+                )
+
+            try {
+                val testRequest = Request.Builder()
+                    .url(streamUrl)
+                    .header("User-Agent", "SoundFlow-Android/1.0")
+                    .header("Range", "bytes=0-1023")
+                    .get()
+                    .build()
+
+                screenClient.newCall(testRequest).execute().use { response ->
+                    if (response.isSuccessful) {
+                        resolvedUrlCache[videoId] = Pair(streamUrl, System.currentTimeMillis())
+                        StreamCheckResult(
+                            isPlayable = true,
+                            streamUrl = streamUrl,
+                            message = "Bisa diputar ✓"
+                        )
+                    } else {
+                        resolvedUrlCache.remove(videoId)
+                        StreamCheckResult(
+                            isPlayable = false,
+                            streamUrl = null,
+                            message = "Tidak bisa diputar (${response.code})"
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                resolvedUrlCache.remove(videoId)
+                StreamCheckResult(
+                    isPlayable = false,
+                    streamUrl = null,
+                    message = "Tidak bisa diputar"
+                )
+            }
         }
-    }
 
     /**
      * Dapatkan URL streaming audio langsung (M4A/Opus)
      */
-    suspend fun resolveAudioStreamUrl(videoId: String, forceRefresh: Boolean = false): String? = withContext(Dispatchers.IO) {
+    suspend fun resolveAudioStreamUrl(
+        videoId: String,
+        forceRefresh: Boolean = false,
+        fastMode: Boolean = false
+    ): String? = withContext(Dispatchers.IO) {
         if (!forceRefresh) {
             val cached = resolvedUrlCache[videoId]
             if (cached != null && (System.currentTimeMillis() - cached.second) < cacheTtlMs) {
@@ -198,28 +221,51 @@ class YouTubeService {
             }
         }
 
-        // 1. Coba Invidious instances
-        for (baseUrl in invidiousResolvers) {
-            val resolved = resolveFromInvidious(baseUrl, videoId)
+        val httpClient = if (fastMode) screenClient else searchClient
+
+        // Prioritaskan server yang terakhir berhasil
+        val orderedInvidious = buildOrderedList(invidiousResolvers, lastWorkingInvidious)
+        for (baseUrl in orderedInvidious) {
+            if (isTemporarilyDead(baseUrl)) continue
+            val resolved = resolveFromInvidious(httpClient, baseUrl, videoId)
             if (resolved != null) {
+                lastWorkingInvidious = baseUrl
+                deadResolvers.remove(baseUrl)
                 resolvedUrlCache[videoId] = Pair(resolved, System.currentTimeMillis())
                 return@withContext resolved
+            } else {
+                deadResolvers[baseUrl] = System.currentTimeMillis()
             }
         }
 
-        // 2. Fallback ke Piped instances
-        for (baseUrl in pipedResolvers) {
-            val resolved = resolveFromPiped(baseUrl, videoId)
+        val orderedPiped = buildOrderedList(pipedResolvers, lastWorkingPiped)
+        for (baseUrl in orderedPiped) {
+            if (isTemporarilyDead(baseUrl)) continue
+            val resolved = resolveFromPiped(httpClient, baseUrl, videoId)
             if (resolved != null) {
+                lastWorkingPiped = baseUrl
+                deadResolvers.remove(baseUrl)
                 resolvedUrlCache[videoId] = Pair(resolved, System.currentTimeMillis())
                 return@withContext resolved
+            } else {
+                deadResolvers[baseUrl] = System.currentTimeMillis()
             }
         }
 
         null
     }
 
-    private fun resolveFromInvidious(baseUrl: String, videoId: String): String? {
+    private fun buildOrderedList(list: List<String>, preferred: String?): List<String> {
+        if (preferred == null || preferred !in list) return list
+        return listOf(preferred) + list.filter { it != preferred }
+    }
+
+    private fun isTemporarilyDead(baseUrl: String): Boolean {
+        val failedAt = deadResolvers[baseUrl] ?: return false
+        return (System.currentTimeMillis() - failedAt) < deadCooldownMs
+    }
+
+    private fun resolveFromInvidious(client: OkHttpClient, baseUrl: String, videoId: String): String? {
         return try {
             val request = Request.Builder()
                 .url("$baseUrl/api/v1/videos/$videoId")
@@ -254,7 +300,7 @@ class YouTubeService {
         }
     }
 
-    private fun resolveFromPiped(baseUrl: String, videoId: String): String? {
+    private fun resolveFromPiped(client: OkHttpClient, baseUrl: String, videoId: String): String? {
         return try {
             val request = Request.Builder()
                 .url("$baseUrl/streams/$videoId")

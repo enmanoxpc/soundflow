@@ -19,8 +19,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.soundflow.music.data.model.Song
 import com.soundflow.music.ui.AppTab
 import com.soundflow.music.ui.MainViewModel
+import com.soundflow.music.ui.components.AddToPlaylistDialog
 import com.soundflow.music.ui.components.BottomPlayerBar
 import com.soundflow.music.ui.screens.LocalSongsScreen
 import com.soundflow.music.ui.screens.PlaylistScreen
@@ -59,8 +61,24 @@ class MainActivity : ComponentActivity() {
                 val isShuffleEnabled by viewModel.musicController.isShuffleEnabled.collectAsState()
                 val repeatMode by viewModel.musicController.repeatMode.collectAsState()
 
+                val favoriteIds by viewModel.favoriteIds.collectAsState()
+                val playlists by viewModel.playlists.collectAsState()
+                val playlistSongCounts by viewModel.playlistSongCounts.collectAsState()
+                val toastMessage by viewModel.toastMessage.collectAsState()
+
+                val snackbarHostState = remember { SnackbarHostState() }
+                var songToAddToPlaylist by remember { mutableStateOf<Song?>(null) }
+
+                LaunchedEffect(toastMessage) {
+                    toastMessage?.let { msg ->
+                        snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+                        viewModel.clearToast()
+                    }
+                }
+
                 Scaffold(
                     containerColor = DarkBackground,
+                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                     bottomBar = {
                         Column {
                             BottomPlayerBar(
@@ -70,13 +88,16 @@ class MainActivity : ComponentActivity() {
                                 duration = duration,
                                 isShuffleEnabled = isShuffleEnabled,
                                 repeatMode = repeatMode,
+                                isCurrentFavorite = currentSong?.id?.let { favoriteIds.contains(it) } == true,
                                 onTogglePlayPause = { viewModel.musicController.togglePlayPause() },
                                 onSkipNext = { viewModel.skipNext() },
                                 onSkipPrev = { viewModel.skipPrevious() },
                                 onSeekTo = { viewModel.musicController.seekTo(it) },
                                 onToggleShuffle = { viewModel.toggleShuffleMode() },
                                 onSkipRandomOnce = { viewModel.skipRandomOnce() },
-                                onCycleRepeat = { viewModel.cycleRepeatMode() }
+                                onCycleRepeat = { viewModel.cycleRepeatMode() },
+                                onToggleFavorite = { viewModel.toggleFavorite(it) },
+                                onAddToPlaylist = { songToAddToPlaylist = it }
                             )
 
                             NavigationBar(
@@ -135,11 +156,14 @@ class MainActivity : ComponentActivity() {
                                 val isScanning by viewModel.isScanning.collectAsState()
                                 LocalSongsScreen(
                                     songs = localSongs,
+                                    favoriteIds = favoriteIds,
                                     isScanning = isScanning,
                                     onRefreshScan = { viewModel.loadLocalSongs() },
-                                    onSongClick = { list, song -> viewModel.playLocalSong(list, song) },
-                                    onPlayRandomOnce = { list -> viewModel.playLocalRandomOnce(list) },
-                                    onPlayShuffleAll = { list -> viewModel.playLocalShuffleAll(list) }
+                                    onSongClick = { list, song -> viewModel.playQueueSong(list, song) },
+                                    onPlayRandomOnce = { list -> viewModel.playQueueRandomOnce(list) },
+                                    onPlayShuffleAll = { list -> viewModel.playQueueShuffleAll(list) },
+                                    onToggleFavorite = { viewModel.toggleFavorite(it) },
+                                    onAddToPlaylist = { songToAddToPlaylist = it }
                                 )
                             }
                             AppTab.STREAM -> {
@@ -148,29 +172,73 @@ class MainActivity : ComponentActivity() {
                                 val isSearching by viewModel.isSearching.collectAsState()
                                 val downloadStatus by viewModel.downloadStatus.collectAsState()
                                 val streamStatus by viewModel.streamStatus.collectAsState()
+                                val screeningProgress by viewModel.screeningProgress.collectAsState()
+                                val onlyPlayableFilter by viewModel.onlyPlayableFilter.collectAsState()
                                 StreamScreen(
                                     searchResults = searchResults,
                                     recommendedSongs = recommendedSongs,
+                                    favoriteIds = favoriteIds,
                                     isSearching = isSearching,
                                     downloadStatus = downloadStatus,
                                     streamStatus = streamStatus,
+                                    screeningProgress = screeningProgress,
+                                    onlyPlayableFilter = onlyPlayableFilter,
+                                    onToggleOnlyPlayable = { viewModel.toggleOnlyPlayableFilter() },
                                     onSearch = { viewModel.searchYouTube(it) },
                                     onCheckStream = { viewModel.checkYouTubeStream(it) },
-                                    onPlayStream = { list, song -> viewModel.playStreamSong(list, song) },
-                                    onPlayRandomOnce = { list -> viewModel.playStreamRandomOnce(list) },
-                                    onPlayShuffleAll = { list -> viewModel.playStreamShuffleAll(list) },
+                                    onPlayStream = { list, song -> viewModel.playQueueSong(list, song) },
+                                    onPlayRandomOnce = { list -> viewModel.playQueueRandomOnce(list) },
+                                    onPlayShuffleAll = { list -> viewModel.playQueueShuffleAll(list) },
+                                    onToggleFavorite = { viewModel.toggleFavorite(it) },
+                                    onAddToPlaylist = { songToAddToPlaylist = it },
                                     onDownload = { viewModel.downloadSong(it) }
                                 )
                             }
                             AppTab.PLAYLIST -> {
-                                val playlists by viewModel.playlists.collectAsState()
+                                val favoriteSongs by viewModel.favoriteSongs.collectAsState()
+                                val openedPlaylistId by viewModel.openedPlaylistId.collectAsState()
+                                val openedPlaylistSongs by viewModel.openedPlaylistSongs.collectAsState()
+                                val localSongs by viewModel.localSongs.collectAsState()
+                                val downloadStatus by viewModel.downloadStatus.collectAsState()
                                 PlaylistScreen(
                                     playlists = playlists,
-                                    onCreatePlaylist = { viewModel.createPlaylist(it) }
+                                    playlistSongCounts = playlistSongCounts,
+                                    favoriteCount = favoriteSongs.size,
+                                    openedPlaylistId = openedPlaylistId,
+                                    openedPlaylistSongs = openedPlaylistSongs,
+                                    allLocalSongs = localSongs,
+                                    downloadStatus = downloadStatus,
+                                    onCreatePlaylist = { viewModel.createPlaylist(it) },
+                                    onDeletePlaylist = { viewModel.deletePlaylist(it) },
+                                    onOpenFavorites = { viewModel.openFavorites() },
+                                    onOpenPlaylist = { viewModel.openPlaylist(it) },
+                                    onCloseDetail = { viewModel.closePlaylistDetail() },
+                                    onAddLocalSongToPlaylist = { pid, song -> viewModel.addSongToPlaylist(pid, song) },
+                                    onRemoveSongFromPlaylist = { pid, sid -> viewModel.removeSongFromPlaylist(pid, sid) },
+                                    onPlaySong = { list, song -> viewModel.playQueueSong(list, song) },
+                                    onPlayRandomOnce = { list -> viewModel.playQueueRandomOnce(list) },
+                                    onPlayShuffleAll = { list -> viewModel.playQueueShuffleAll(list) },
+                                    onDownloadSong = { viewModel.downloadSong(it) }
                                 )
                             }
                         }
                     }
+                }
+
+                // Dialog global "Masukkan ke Playlist" (bisa dipanggil dari tab mana saja)
+                songToAddToPlaylist?.let { song ->
+                    AddToPlaylistDialog(
+                        song = song,
+                        playlists = playlists,
+                        playlistSongCounts = playlistSongCounts,
+                        onDismiss = { songToAddToPlaylist = null },
+                        onSelectPlaylist = { playlistId ->
+                            viewModel.addSongToPlaylist(playlistId, song)
+                        },
+                        onCreateAndAdd = { name ->
+                            viewModel.createPlaylistAndAddSong(name, song)
+                        }
+                    )
                 }
             }
         }
