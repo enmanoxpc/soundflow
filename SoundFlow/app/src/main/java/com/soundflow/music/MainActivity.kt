@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.soundflow.music.ui.AppTab
 import com.soundflow.music.ui.MainViewModel
-import com.soundflow.music.ui.components.AddToPlaylistDialog
 import com.soundflow.music.ui.components.BottomPlayerBar
 import com.soundflow.music.ui.screens.LocalSongsScreen
 import com.soundflow.music.ui.screens.PlaylistScreen
@@ -57,8 +56,8 @@ class MainActivity : ComponentActivity() {
                 val isPlaying by viewModel.musicController.isPlaying.collectAsState()
                 val currentPosition by viewModel.musicController.currentPosition.collectAsState()
                 val duration by viewModel.musicController.duration.collectAsState()
-                val songForPlaylist by viewModel.songForPlaylistDialog.collectAsState()
-                val playlists by viewModel.playlists.collectAsState()
+                val isShuffleEnabled by viewModel.musicController.isShuffleEnabled.collectAsState()
+                val repeatMode by viewModel.musicController.repeatMode.collectAsState()
 
                 Scaffold(
                     containerColor = DarkBackground,
@@ -69,10 +68,15 @@ class MainActivity : ComponentActivity() {
                                 isPlaying = isPlaying,
                                 currentPosition = currentPosition,
                                 duration = duration,
+                                isShuffleEnabled = isShuffleEnabled,
+                                repeatMode = repeatMode,
                                 onTogglePlayPause = { viewModel.musicController.togglePlayPause() },
-                                onSkipNext = { viewModel.musicController.skipToNext() },
-                                onSkipPrev = { viewModel.musicController.skipToPrevious() },
-                                onSeekTo = { viewModel.musicController.seekTo(it) }
+                                onSkipNext = { viewModel.skipNext() },
+                                onSkipPrev = { viewModel.skipPrevious() },
+                                onSeekTo = { viewModel.musicController.seekTo(it) },
+                                onToggleShuffle = { viewModel.toggleShuffleMode() },
+                                onSkipRandomOnce = { viewModel.skipRandomOnce() },
+                                onCycleRepeat = { viewModel.cycleRepeatMode() }
                             )
 
                             NavigationBar(
@@ -133,8 +137,9 @@ class MainActivity : ComponentActivity() {
                                     songs = localSongs,
                                     isScanning = isScanning,
                                     onRefreshScan = { viewModel.loadLocalSongs() },
-                                    onSongClick = { viewModel.playSong(it) },
-                                    onAddToPlaylistClick = { viewModel.openAddToPlaylistDialog(it) }
+                                    onSongClick = { list, song -> viewModel.playLocalSong(list, song) },
+                                    onPlayRandomOnce = { list -> viewModel.playLocalRandomOnce(list) },
+                                    onPlayShuffleAll = { list -> viewModel.playLocalShuffleAll(list) }
                                 )
                             }
                             AppTab.STREAM -> {
@@ -142,44 +147,29 @@ class MainActivity : ComponentActivity() {
                                 val recommendedSongs by viewModel.recommendedSongs.collectAsState()
                                 val isSearching by viewModel.isSearching.collectAsState()
                                 val downloadStatus by viewModel.downloadStatus.collectAsState()
+                                val streamStatus by viewModel.streamStatus.collectAsState()
                                 StreamScreen(
                                     searchResults = searchResults,
                                     recommendedSongs = recommendedSongs,
                                     isSearching = isSearching,
                                     downloadStatus = downloadStatus,
+                                    streamStatus = streamStatus,
                                     onSearch = { viewModel.searchYouTube(it) },
-                                    onPlayStream = { viewModel.playSong(it) },
-                                    onDownload = { viewModel.downloadSong(it) },
-                                    onAddToPlaylistClick = { viewModel.openAddToPlaylistDialog(it) }
+                                    onCheckStream = { viewModel.checkYouTubeStream(it) },
+                                    onPlayStream = { list, song -> viewModel.playStreamSong(list, song) },
+                                    onPlayRandomOnce = { list -> viewModel.playStreamRandomOnce(list) },
+                                    onPlayShuffleAll = { list -> viewModel.playStreamShuffleAll(list) },
+                                    onDownload = { viewModel.downloadSong(it) }
                                 )
                             }
                             AppTab.PLAYLIST -> {
+                                val playlists by viewModel.playlists.collectAsState()
                                 PlaylistScreen(
                                     playlists = playlists,
-                                    onCreatePlaylist = { viewModel.createPlaylist(it) },
-                                    onDeletePlaylist = { viewModel.deletePlaylist(it) },
-                                    onGetPlaylistSongs = { viewModel.getSongsForPlaylist(it) },
-                                    onRemoveSongFromPlaylist = { pId, sId -> viewModel.removeSongFromPlaylist(pId, sId) },
-                                    onPlaySong = { viewModel.playSong(it) },
-                                    onPlayPlaylist = { viewModel.playPlaylist(it) }
+                                    onCreatePlaylist = { viewModel.createPlaylist(it) }
                                 )
                             }
                         }
-                    }
-
-                    // Dialog Tambah ke Playlist
-                    songForPlaylist?.let { song ->
-                        AddToPlaylistDialog(
-                            song = song,
-                            playlists = playlists,
-                            onDismiss = { viewModel.closeAddToPlaylistDialog() },
-                            onAddToPlaylist = { playlistId, targetSong ->
-                                viewModel.addSongToPlaylist(playlistId, targetSong)
-                            },
-                            onCreatePlaylist = { name ->
-                                viewModel.createPlaylist(name)
-                            }
-                        )
                     }
                 }
             }

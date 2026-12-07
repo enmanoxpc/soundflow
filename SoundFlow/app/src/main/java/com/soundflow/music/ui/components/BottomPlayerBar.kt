@@ -1,13 +1,17 @@
 package com.soundflow.music.ui.components
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.*
@@ -23,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import com.soundflow.music.data.model.Song
 import com.soundflow.music.ui.theme.DarkSurface
@@ -37,10 +42,15 @@ fun BottomPlayerBar(
     isPlaying: Boolean,
     currentPosition: Long,
     duration: Long,
+    isShuffleEnabled: Boolean,
+    repeatMode: Int,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrev: () -> Unit,
-    onSeekTo: (Long) -> Unit
+    onSeekTo: (Long) -> Unit,
+    onToggleShuffle: () -> Unit,
+    onSkipRandomOnce: () -> Unit,
+    onCycleRepeat: () -> Unit
 ) {
     if (currentSong == null) return
 
@@ -57,7 +67,6 @@ fun BottomPlayerBar(
         tonalElevation = 8.dp
     ) {
         Column {
-            // Linear Progress Indicator di bagian atas bar
             val progress = if (duration > 0) currentPosition.toFloat() / duration.toFloat() else 0f
             LinearProgressIndicator(
                 progress = { progress.coerceIn(0f, 1f) },
@@ -71,22 +80,20 @@ fun BottomPlayerBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Thumbnail / Cover Art
                 AsyncImage(
                     model = currentSong.artworkUri ?: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=150",
                     contentDescription = "Cover",
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(44.dp)
                         .clip(RoundedCornerShape(8.dp)),
                     contentScale = ContentScale.Crop
                 )
 
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(10.dp))
 
-                // Judul & Artis
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = currentSong.title,
@@ -97,11 +104,21 @@ fun BottomPlayerBar(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = currentSong.artist,
-                        color = TextSecondary,
+                        text = if (isShuffleEnabled) "${currentSong.artist} • Acak ON" else currentSong.artist,
+                        color = if (isShuffleEnabled) PurplePrimary else TextSecondary,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Tombol Next Acak Sekali langsung di Mini Player
+                IconButton(onClick = onSkipRandomOnce) {
+                    Icon(
+                        imageVector = Icons.Default.Casino,
+                        contentDescription = "Next Acak Sekali",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
 
@@ -164,7 +181,7 @@ fun BottomPlayerBar(
                         model = currentSong.artworkUri ?: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=400",
                         contentDescription = "Album Art",
                         modifier = Modifier
-                            .size(280.dp)
+                            .size(260.dp)
                             .clip(RoundedCornerShape(20.dp)),
                         contentScale = ContentScale.Crop
                     )
@@ -186,7 +203,9 @@ fun BottomPlayerBar(
                         Text(
                             text = currentSong.artist,
                             color = TextSecondary,
-                            fontSize = 15.sp
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -211,36 +230,118 @@ fun BottomPlayerBar(
                         }
                     }
 
-                    // Tombol Kontrol Utama (Prev, Play/Pause, Next)
+                    // Tombol Kontrol Utama: Shuffle Acak, Prev, Play/Pause, Next, Repeat
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
+                        horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = onSkipPrev, modifier = Modifier.size(54.dp)) {
-                            Icon(Icons.Default.SkipPrevious, contentDescription = "Prev", tint = TextPrimary, modifier = Modifier.size(36.dp))
+                        IconButton(onClick = onToggleShuffle) {
+                            Icon(
+                                imageVector = Icons.Default.Shuffle,
+                                contentDescription = "Shuffle Acak",
+                                tint = if (isShuffleEnabled) PurplePrimary else TextSecondary,
+                                modifier = Modifier.size(26.dp)
+                            )
                         }
-                        Spacer(modifier = Modifier.width(20.dp))
+
+                        IconButton(onClick = onSkipPrev, modifier = Modifier.size(50.dp)) {
+                            Icon(
+                                Icons.Default.SkipPrevious,
+                                contentDescription = "Prev",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(36.dp)
+                            )
+                        }
+
                         FloatingActionButton(
                             onClick = onTogglePlayPause,
                             containerColor = PurplePrimary,
                             shape = CircleShape,
-                            modifier = Modifier.size(68.dp)
+                            modifier = Modifier.size(66.dp)
                         ) {
                             Icon(
                                 imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                 contentDescription = "Play/Pause",
                                 tint = Color.White,
-                                modifier = Modifier.size(38.dp)
+                                modifier = Modifier.size(36.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(20.dp))
-                        IconButton(onClick = onSkipNext, modifier = Modifier.size(54.dp)) {
-                            Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = TextPrimary, modifier = Modifier.size(36.dp))
+
+                        IconButton(onClick = onSkipNext, modifier = Modifier.size(50.dp)) {
+                            Icon(
+                                Icons.Default.SkipNext,
+                                contentDescription = "Next",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(36.dp)
+                            )
+                        }
+
+                        IconButton(onClick = onCycleRepeat) {
+                            val repeatIcon = if (repeatMode == Player.REPEAT_MODE_ONE) {
+                                Icons.Default.RepeatOne
+                            } else {
+                                Icons.Default.Repeat
+                            }
+                            val repeatTint = if (repeatMode != Player.REPEAT_MODE_OFF) {
+                                PurplePrimary
+                            } else {
+                                TextSecondary
+                            }
+                            Icon(
+                                imageVector = repeatIcon,
+                                contentDescription = "Repeat Mode",
+                                tint = repeatTint,
+                                modifier = Modifier.size(26.dp)
+                            )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    // Tombol Cepat: Next Acak Sekali & Status Shuffle Acak
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+                    ) {
+                        OutlinedButton(
+                            onClick = onSkipRandomOnce,
+                            shape = RoundedCornerShape(20.dp),
+                            border = BorderStroke(1.dp, PurplePrimary),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Casino,
+                                contentDescription = null,
+                                tint = PurplePrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Next Acak Sekali", color = TextPrimary, fontSize = 13.sp)
+                        }
+
+                        Button(
+                            onClick = onToggleShuffle,
+                            shape = RoundedCornerShape(20.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isShuffleEnabled) PurplePrimary else DarkSurfaceVariant
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Shuffle,
+                                contentDescription = null,
+                                tint = if (isShuffleEnabled) Color.White else TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isShuffleEnabled) "Shuffle Acak: ON" else "Shuffle Acak: OFF",
+                                color = if (isShuffleEnabled) Color.White else TextSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
             }
         }

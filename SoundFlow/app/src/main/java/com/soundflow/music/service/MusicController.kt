@@ -16,9 +16,11 @@ import com.soundflow.music.data.model.Song
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.random.Random
 
 /**
- * Controller penghubung antara UI Jetpack Compose dengan Background MusicService
+ * Controller penghubung antara UI Jetpack Compose dengan Background MusicService.
+ * Mendukung antrean penuh, Shuffle Acak (terus-menerus), Next Acak Sekali, dan Repeat Mode.
  */
 @OptIn(UnstableApi::class)
 class MusicController(private val context: Context) {
@@ -39,6 +41,12 @@ class MusicController(private val context: Context) {
     private val _duration = MutableStateFlow(0L)
     val duration: StateFlow<Long> = _duration.asStateFlow()
 
+    private val _isShuffleEnabled = MutableStateFlow(false)
+    val isShuffleEnabled: StateFlow<Boolean> = _isShuffleEnabled.asStateFlow()
+
+    private val _repeatMode = MutableStateFlow(Player.REPEAT_MODE_OFF)
+    val repeatMode: StateFlow<Int> = _repeatMode.asStateFlow()
+
     fun connect(onConnected: () -> Unit = {}) {
         val sessionToken = SessionToken(context, ComponentName(context, MusicService::class.java))
         controllerFuture = MediaController.Builder(context, sessionToken).buildAsync()
@@ -54,9 +62,21 @@ class MusicController(private val context: Context) {
     }
 
     private fun setupPlayerListener() {
-        mediaController?.addListener(object : Player.Listener {
+        val controller = mediaController ?: return
+        _isShuffleEnabled.value = controller.shuffleModeEnabled
+        _repeatMode.value = controller.repeatMode
+
+        controller.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _isPlaying.value = isPlaying
+            }
+
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                _isShuffleEnabled.value = shuffleModeEnabled
+            }
+
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                _repeatMode.value = repeatMode
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -69,7 +89,8 @@ class MusicController(private val context: Context) {
                         album = metadata.albumTitle?.toString() ?: "",
                         mediaUri = item.requestMetadata.mediaUri?.toString() ?: "",
                         artworkUri = metadata.artworkUri?.toString(),
-                        durationMs = mediaController?.duration?.coerceAtLeast(0L) ?: 0L
+                        durationMs = mediaController?.duration?.coerceAtLeast(0L) ?: 0L,
+                        isLocal = !item.mediaId.startsWith("yt_")
                     )
                 }
             }
@@ -84,23 +105,7 @@ class MusicController(private val context: Context) {
 
     fun playSong(song: Song) {
         val controller = mediaController ?: return
-
-        val metadata = MediaMetadata.Builder()
-            .setTitle(song.title)
-            .setArtist(song.artist)
-            .setAlbumTitle(song.album)
-            .apply {
-                if (song.artworkUri != null) {
-                    setArtworkUri(Uri.parse(song.artworkUri))
-                }
-            }
-            .build()
-
-        val mediaItem = MediaItem.Builder()
-            .setMediaId(song.id)
-            .setUri(song.mediaUri)
-            .setMediaMetadata(metadata)
-            .build()
+        val mediaItem = song.toMediaItem()
 
         controller.setMediaItem(mediaItem)
         controller.prepare()
@@ -108,33 +113,67 @@ class MusicController(private val context: Context) {
         _currentSong.value = song
     }
 
-    fun playPlaylist(songs: List<Song>, startIndex: Int = 0) {
+    fun playPlaylist(songs: List<Song>, startIndex: Int = 0, shuffle: Boolean = _isShuffleEnabled.value) {
         val controller = mediaController ?: return
         if (songs.isEmpty()) return
 
-        val mediaItems = songs.map { song ->
-            val metadata = MediaMetadata.Builder()
-                .setTitle(song.title)
-                .setArtist(song.artist)
-                .setAlbumTitle(song.album)
-                .apply {
-                    if (song.artworkUri != null) {
-                        setArtworkUri(Uri.parse(song.artworkUri))
-                    }
-                }
-                .build()
+        val safeIndex = startIndex.coerceIn(0, songs.lastIndex)
+        val mediaItems = songs.map { it.toMediaItem() }
 
-            MediaItem.Builder()
-                .setMediaId(song.id)
-                .setUri(song.mediaUri)
-                .setMediaMetadata(metadata)
-                .build()
-        }
+        controller.shuffleModeEnabled = shuffle
+        _isShuffleEnabled.value = shuffle
 
-        controller.setMediaItems(mediaItems, startIndex, 0L)
+        controller.setMediaItems(mediaItems, safeIndex, 0L)
         controller.prepare()
         controller.play()
-        _currentSong.value = songs.getOrNull(startIndex)
+        _currentSong.value = songs[safeIndex]
+    }
+
+    fun setShuffleEnabled(enabled: Boolean) {
+        val controller = mediaController
+        if (controller != null) {
+            controller.shuffleModeEnabled = enabled
+        }
+        _isShuffleEnabled.value = enabled
+    }
+
+    fun toggleShuffle() {
+        setShuffleEnabled(!_isShuffleEnabled.value)
+    }
+
+    fun cycleRepeatMode() {
+        val nextMode = when (_repeatMode.value) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+        mediaController?.repeatMode = nextMode
+        _repeatMode.value = nextMode
+    }
+
+    /**
+     * Lompat ke 1 lagu acak SEKALI saja, lalu lanjut berurutan (shuffleMode dimatikan).
+     */
+    fun skipToRandomOnce(): Boolean {
+        val controller = mediaController ?: return false
+        val count = controller.mediaItemCount
+        if (count <= 1) return false
+
+        val currentIdx = controller.currentMediaItemIndex
+        var randomIdx = Random.nextInt(count)
+        if (randomIdx == currentIdx) {
+            randomIdx = (randomIdx + 1) % count
+        }
+
+        controller.shuffleModeEnabled = false
+        _isShuffleEnabled.value = false
+        controller.seekToDefaultPosition(randomIdx)
+        controller.play()
+        return true
+    }
+
+    fun hasQueue(): Boolean {
+        return (mediaController?.mediaItemCount ?: 0) > 1
     }
 
     fun togglePlayPause() {
@@ -151,11 +190,22 @@ class MusicController(private val context: Context) {
     }
 
     fun skipToNext() {
-        mediaController?.seekToNextMediaItem()
+        val controller = mediaController ?: return
+        if (controller.hasNextMediaItem()) {
+            controller.seekToNextMediaItem()
+        } else if (controller.mediaItemCount > 0) {
+            controller.seekToDefaultPosition(0)
+            controller.play()
+        }
     }
 
     fun skipToPrevious() {
-        mediaController?.seekToPreviousMediaItem()
+        val controller = mediaController ?: return
+        if (controller.hasPreviousMediaItem()) {
+            controller.seekToPreviousMediaItem()
+        } else {
+            controller.seekTo(0L)
+        }
     }
 
     fun updateProgress() {
@@ -171,5 +221,24 @@ class MusicController(private val context: Context) {
         controllerFuture?.let {
             MediaController.releaseFuture(it)
         }
+    }
+
+    private fun Song.toMediaItem(): MediaItem {
+        val metadata = MediaMetadata.Builder()
+            .setTitle(title)
+            .setArtist(artist)
+            .setAlbumTitle(album)
+            .apply {
+                if (artworkUri != null) {
+                    setArtworkUri(Uri.parse(artworkUri))
+                }
+            }
+            .build()
+
+        return MediaItem.Builder()
+            .setMediaId(id)
+            .setUri(mediaUri)
+            .setMediaMetadata(metadata)
+            .build()
     }
 }

@@ -7,7 +7,6 @@ import com.soundflow.music.SoundFlowApp
 import com.soundflow.music.data.downloader.MusicDownloader
 import com.soundflow.music.data.local.AudioScanner
 import com.soundflow.music.data.local.PlaylistEntity
-import com.soundflow.music.data.local.PlaylistSongCrossRef
 import com.soundflow.music.data.model.Song
 import com.soundflow.music.data.remote.YouTubeService
 import com.soundflow.music.service.MusicController
@@ -17,10 +16,20 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.random.Random
 
 enum class AppTab {
     LOCAL, STREAM, PLAYLIST
 }
+
+enum class CheckStatus {
+    IDLE, CHECKING, PLAYABLE, UNAVAILABLE
+}
+
+data class StreamItemStatus(
+    val checkStatus: CheckStatus = CheckStatus.IDLE,
+    val message: String? = null
+)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -53,6 +62,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _downloadStatus = MutableStateFlow<Map<String, String>>(emptyMap())
     val downloadStatus: StateFlow<Map<String, String>> = _downloadStatus.asStateFlow()
+
+    // Status cek & putar stream YouTube (tanpa download)
+    private val _streamStatus = MutableStateFlow<Map<String, StreamItemStatus>>(emptyMap())
+    val streamStatus: StateFlow<Map<String, StreamItemStatus>> = _streamStatus.asStateFlow()
+
+    // Antrean aktif untuk YouTube Stream (agar Next, Next Acak Sekali, dan Shuffle Acak bekerja)
+    private var currentStreamQueue: List<Song> = emptyList()
+    private var currentStreamIndex: Int = -1
+    private var isPlayingStreamQueue: Boolean = false
 
     // State Playlists
     private val _playlists = MutableStateFlow<List<PlaylistEntity>>(emptyList())
@@ -107,19 +125,165 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun playSong(song: Song) {
+    /**
+     * Putar lagu lokal beserta seluruh daftar sebagai antrean (agar Next/Prev/Shuffle aktif)
+     */
+    fun playLocalSong(songs: List<Song>, song: Song) {
+        if (songs.isEmpty()) return
+        isPlayingStreamQueue = false
+        val index = songs.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+        musicController.playPlaylist(
+            songs = songs,
+            startIndex = index,
+            shuffle = musicController.isShuffleEnabled.value
+        )
+    }
+
+    /**
+     * Acak Sekali (Lokal): Pilih 1 lagu acak sekarang, selanjutnya berurutan (shuffle mode OFF)
+     */
+    fun playLocalRandomOnce(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        isPlayingStreamQueue = false
+        val currentId = musicController.currentSong.value?.id
+        val currentIdx = songs.indexOfFirst { it.id == currentId }
+        var randomIdx = Random.nextInt(songs.size)
+        if (songs.size > 1 && randomIdx == currentIdx) {
+            randomIdx = (randomIdx + 1) % songs.size
+        }
+        musicController.playPlaylist(songs = songs, startIndex = randomIdx, shuffle = false)
+    }
+
+    /**
+     * Shuffle Acak (Lokal): Aktifkan mode acak terus-menerus dan mulai dari lagu acak
+     */
+    fun playLocalShuffleAll(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        isPlayingStreamQueue = false
+        val randomIdx = Random.nextInt(songs.size)
+        musicController.playPlaylist(songs = songs, startIndex = randomIdx, shuffle = true)
+    }
+
+    /**
+     * Cek apakah lagu YouTube bisa diputar TANPA mengunduhnya
+     */
+    fun checkYouTubeStream(song: Song) {
+        val videoId = song.youtubeVideoId ?: return
         viewModelScope.launch {
-            if (song.isLocal) {
-                musicController.playSong(song)
+            _streamStatus.value = _streamStatus.value + (
+                song.id to StreamItemStatus(CheckStatus.CHECKING, "Mengecek stream...")
+            )
+            val result = youtubeService.checkStreamPlayable(videoId)
+            _streamStatus.value = _streamStatus.value + (
+                song.id to StreamItemStatus(
+                    checkStatus = if (result.isPlayable) CheckStatus.PLAYABLE else CheckStatus.UNAVAILABLE,
+                    message = result.message
+                )
+            )
+        }
+    }
+
+    /**
+     * Putar lagu streaming YouTube dari daftar yang tampil
+     */
+    fun playStreamSong(queue: List<Song>, song: Song) {
+        val videoId = song.youtubeVideoId ?: return
+        currentStreamQueue = queue
+        currentStreamIndex = queue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+        isPlayingStreamQueue = true
+
+        viewModelScope.launch {
+            _streamStatus.value = _streamStatus.value + (
+                song.id to StreamItemStatus(CheckStatus.CHECKING, "Memuat audio...")
+            )
+            val streamUrl = youtubeService.resolveAudioStreamUrl(videoId)
+            if (streamUrl != null) {
+                _streamStatus.value = _streamStatus.value + (
+                    song.id to StreamItemStatus(CheckStatus.PLAYABLE, "Memutar ▶")
+                )
+                val streamSong = song.copy(mediaUri = streamUrl)
+                musicController.playSong(streamSong)
             } else {
-                val videoId = song.youtubeVideoId ?: return@launch
-                val streamUrl = youtubeService.resolveAudioStreamUrl(videoId)
-                if (streamUrl != null) {
-                    val streamSong = song.copy(mediaUri = streamUrl)
-                    musicController.playSong(streamSong)
-                }
+                _streamStatus.value = _streamStatus.value + (
+                    song.id to StreamItemStatus(CheckStatus.UNAVAILABLE, "Tidak bisa diputar")
+                )
             }
         }
+    }
+
+    /**
+     * Acak Sekali (YouTube Stream): Pilih 1 lagu acak sekarang tanpa mengunci mode shuffle
+     */
+    fun playStreamRandomOnce(queue: List<Song>) {
+        if (queue.isEmpty()) return
+        musicController.setShuffleEnabled(false)
+        var randomIdx = Random.nextInt(queue.size)
+        if (queue.size > 1 && randomIdx == currentStreamIndex) {
+            randomIdx = (randomIdx + 1) % queue.size
+        }
+        playStreamSong(queue, queue[randomIdx])
+    }
+
+    /**
+     * Shuffle Acak (YouTube Stream): Aktifkan mode shuffle terus-menerus dan putar acak
+     */
+    fun playStreamShuffleAll(queue: List<Song>) {
+        if (queue.isEmpty()) return
+        musicController.setShuffleEnabled(true)
+        val randomIdx = Random.nextInt(queue.size)
+        playStreamSong(queue, queue[randomIdx])
+    }
+
+    /**
+     * Tombol Next di Player (mendukung antrean Lokal & YouTube + Mode Shuffle Acak)
+     */
+    fun skipNext() {
+        if (isPlayingStreamQueue && currentStreamQueue.isNotEmpty()) {
+            val nextIdx = if (musicController.isShuffleEnabled.value && currentStreamQueue.size > 1) {
+                var r = Random.nextInt(currentStreamQueue.size)
+                if (r == currentStreamIndex) r = (r + 1) % currentStreamQueue.size
+                r
+            } else {
+                (currentStreamIndex + 1) % currentStreamQueue.size
+            }
+            playStreamSong(currentStreamQueue, currentStreamQueue[nextIdx])
+        } else {
+            musicController.skipToNext()
+        }
+    }
+
+    /**
+     * Tombol Previous di Player
+     */
+    fun skipPrevious() {
+        if (isPlayingStreamQueue && currentStreamQueue.isNotEmpty()) {
+            val prevIdx = if (currentStreamIndex > 0) currentStreamIndex - 1 else currentStreamQueue.lastIndex
+            playStreamSong(currentStreamQueue, currentStreamQueue[prevIdx])
+        } else {
+            musicController.skipToPrevious()
+        }
+    }
+
+    /**
+     * Tombol Next Acak Sekali di Player:
+     * Langsung lompat ke 1 lagu acak sekali ini saja, lalu kembali berurutan.
+     */
+    fun skipRandomOnce() {
+        if (isPlayingStreamQueue && currentStreamQueue.size > 1) {
+            playStreamRandomOnce(currentStreamQueue)
+        } else if (musicController.hasQueue()) {
+            musicController.skipToRandomOnce()
+        } else if (_localSongs.value.isNotEmpty()) {
+            playLocalRandomOnce(_localSongs.value)
+        }
+    }
+
+    fun toggleShuffleMode() {
+        musicController.toggleShuffle()
+    }
+
+    fun cycleRepeatMode() {
+        musicController.cycleRepeatMode()
     }
 
     fun downloadSong(song: Song) {

@@ -1,5 +1,6 @@
 package com.soundflow.music.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -8,13 +9,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -24,8 +31,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.soundflow.music.data.model.Song
+import com.soundflow.music.ui.CheckStatus
+import com.soundflow.music.ui.StreamItemStatus
 import com.soundflow.music.ui.theme.AccentGreen
+import com.soundflow.music.ui.theme.AccentRed
 import com.soundflow.music.ui.theme.DarkSurfaceVariant
+import com.soundflow.music.ui.theme.PurpleAccent
 import com.soundflow.music.ui.theme.PurplePrimary
 import com.soundflow.music.ui.theme.TextPrimary
 import com.soundflow.music.ui.theme.TextSecondary
@@ -36,8 +47,12 @@ fun StreamScreen(
     recommendedSongs: List<Song>,
     isSearching: Boolean,
     downloadStatus: Map<String, String>,
+    streamStatus: Map<String, StreamItemStatus>,
     onSearch: (String) -> Unit,
-    onPlayStream: (Song) -> Unit,
+    onCheckStream: (Song) -> Unit,
+    onPlayStream: (List<Song>, Song) -> Unit,
+    onPlayRandomOnce: (List<Song>) -> Unit,
+    onPlayShuffleAll: (List<Song>) -> Unit,
     onDownload: (Song) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
@@ -87,7 +102,7 @@ fun StreamScreen(
             )
         )
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         Text(
             text = listTitle,
@@ -95,6 +110,48 @@ fun StreamScreen(
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold
         )
+
+        if (displayList.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onPlayRandomOnce(displayList) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, PurplePrimary),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Casino,
+                        contentDescription = null,
+                        tint = PurplePrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Acak Sekali", color = TextPrimary, fontSize = 12.sp)
+                }
+
+                Button(
+                    onClick = { onPlayShuffleAll(displayList) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PurplePrimary),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Shuffle,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Shuffle Acak", color = Color.White, fontSize = 12.sp)
+                }
+            }
+        }
 
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -115,13 +172,14 @@ fun StreamScreen(
                 contentPadding = PaddingValues(bottom = 90.dp)
             ) {
                 items(displayList) { song ->
-                    val status = downloadStatus[song.id]
+                    val dlStatus = downloadStatus[song.id]
+                    val itemStatus = streamStatus[song.id] ?: StreamItemStatus()
 
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable { onPlayStream(song) },
+                            .clickable { onPlayStream(displayList, song) },
                         color = DarkSurfaceVariant
                     ) {
                         Row(
@@ -134,12 +192,12 @@ fun StreamScreen(
                                 model = song.artworkUri,
                                 contentDescription = null,
                                 modifier = Modifier
-                                    .size(52.dp)
+                                    .size(50.dp)
                                     .clip(RoundedCornerShape(6.dp)),
                                 contentScale = ContentScale.Crop
                             )
 
-                            Spacer(modifier = Modifier.width(12.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
 
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -157,21 +215,104 @@ fun StreamScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (status != null) {
+
+                                // Tampilkan status download atau status hasil Cek stream
+                                if (dlStatus != null) {
                                     Text(
-                                        text = status,
+                                        text = dlStatus,
                                         color = AccentGreen,
                                         fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                } else if (itemStatus.message != null) {
+                                    val statusColor = when (itemStatus.checkStatus) {
+                                        CheckStatus.PLAYABLE -> AccentGreen
+                                        CheckStatus.UNAVAILABLE -> AccentRed
+                                        CheckStatus.CHECKING -> PurpleAccent
+                                        CheckStatus.IDLE -> TextSecondary
+                                    }
+                                    Text(
+                                        text = itemStatus.message,
+                                        color = statusColor,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
 
-                            IconButton(onClick = { onDownload(song) }) {
+                            Spacer(modifier = Modifier.width(6.dp))
+
+                            // Tombol CEK stream (tanpa download!)
+                            OutlinedButton(
+                                onClick = { onCheckStream(song) },
+                                enabled = itemStatus.checkStatus != CheckStatus.CHECKING,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    when (itemStatus.checkStatus) {
+                                        CheckStatus.PLAYABLE -> AccentGreen
+                                        CheckStatus.UNAVAILABLE -> AccentRed
+                                        else -> PurplePrimary
+                                    }
+                                ),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                when (itemStatus.checkStatus) {
+                                    CheckStatus.CHECKING -> {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp,
+                                            color = PurplePrimary
+                                        )
+                                    }
+                                    CheckStatus.PLAYABLE -> {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = "Bisa diputar",
+                                            tint = AccentGreen,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text("OK", color = AccentGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    CheckStatus.UNAVAILABLE -> {
+                                        Icon(
+                                            imageVector = Icons.Default.ErrorOutline,
+                                            contentDescription = "Gagal",
+                                            tint = AccentRed,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text("Cek", color = AccentRed, fontSize = 11.sp)
+                                    }
+                                    CheckStatus.IDLE -> {
+                                        Icon(
+                                            imageVector = Icons.Default.FactCheck,
+                                            contentDescription = "Cek Stream",
+                                            tint = PurplePrimary,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text("Cek", color = TextPrimary, fontSize = 11.sp)
+                                    }
+                                }
+                            }
+
+                            // Tombol Download Offline
+                            IconButton(
+                                onClick = { onDownload(song) },
+                                modifier = Modifier.size(38.dp)
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.Download,
                                     contentDescription = "Download Offline",
-                                    tint = PurplePrimary
+                                    tint = PurplePrimary,
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }

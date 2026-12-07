@@ -7,29 +7,47 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+
+data class StreamCheckResult(
+    val isPlayable: Boolean,
+    val streamUrl: String? = null,
+    val message: String
+)
 
 /**
  * Service pencarian lagu dan resolusi URL audio YouTube
  * menggunakan YouTube InnerTube API resmi (cepat & stabil)
- * serta resolver audio stream via Invidious/Cobalt backend.
+ * serta resolver audio stream via Invidious & Piped backend + verifikasi stream.
  */
 class YouTubeService {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
         .build()
 
-    // Resolver stream audio
-    private val streamResolvers = listOf(
+    // Resolver Invidious (/api/v1/videos/{id})
+    private val invidiousResolvers = listOf(
         "https://yt.chocolatemoo53.com",
         "https://invidious.nerdvpn.de",
         "https://inv.nadeko.net",
-        "https://pipedapi.tokhmi.xyz"
+        "https://invidious.tiekoetter.com",
+        "https://invidious.f5.si"
     )
+
+    // Resolver Piped (/streams/{id})
+    private val pipedResolvers = listOf(
+        "https://pipedapi.kavin.rocks",
+        "https://pipedapi.tokhmi.xyz",
+        "https://pipedapi.leptons.xyz"
+    )
+
+    // Cache sementara URL stream yang sudah lolos cek (30 menit)
+    private val resolvedUrlCache = ConcurrentHashMap<String, Pair<String, Long>>()
+    private val cacheTtlMs = 30 * 60 * 1000L
 
     /**
      * Pencarian YouTube resmi via InnerTube API
@@ -80,35 +98,17 @@ class YouTubeService {
                         val videoId = video.optString("videoId")
                         if (videoId.isEmpty()) continue
 
-                        // Ambil judul
                         val titleRuns = video.optJSONObject("title")?.optJSONArray("runs")
                         val title = titleRuns?.optJSONObject(0)?.optString("text") ?: "Unknown Title"
 
-                        // Ambil nama artis / channel
                         val channelRuns = video.optJSONObject("ownerText")?.optJSONArray("runs")
                             ?: video.optJSONObject("shortBylineText")?.optJSONArray("runs")
                         val channel = channelRuns?.optJSONObject(0)?.optString("text") ?: "YouTube Music"
 
-                        // Thumbnail
                         val thumbs = video.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
                         val thumbUrl = thumbs?.optJSONObject(thumbs.length() - 1)?.optString("url")
 
-                        // Durasi (Cek lengthText, jika kosong cek thumbnailOverlays)
-                        var durationText = video.optJSONObject("lengthText")?.optString("simpleText") ?: ""
-                        if (durationText.isBlank()) {
-                            val overlays = video.optJSONArray("thumbnailOverlays")
-                            if (overlays != null) {
-                                for (k in 0 until overlays.length()) {
-                                    val overlayObj = overlays.optJSONObject(k)?.optJSONObject("thumbnailOverlayTimeStatusRenderer")
-                                    val textObj = overlayObj?.optJSONObject("text")
-                                    val overlayText = textObj?.optString("simpleText") ?: ""
-                                    if (overlayText.isNotEmpty()) {
-                                        durationText = overlayText
-                                        break
-                                    }
-                                }
-                            }
-                        }
+                        val durationText = video.optJSONObject("lengthText")?.optString("simpleText") ?: ""
 
                         songs.add(
                             Song(
@@ -141,50 +141,151 @@ class YouTubeService {
     }
 
     /**
-     * Dapatkan URL streaming audio langsung (M4A)
+     * Cek apakah stream audio bisa diputar TANPA mengunduh lagunya.
+     * Hanya mengambil URL stream + ping 1KB pertama untuk memastikan bisa di-play.
      */
-    suspend fun resolveAudioStreamUrl(videoId: String): String? = withContext(Dispatchers.IO) {
-        for (baseUrl in streamResolvers) {
-            try {
-                val url = "$baseUrl/api/v1/videos/$videoId"
-                val request = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "SoundFlow-Android/1.0")
-                    .build()
+    suspend fun checkStreamPlayable(videoId: String): StreamCheckResult = withContext(Dispatchers.IO) {
+        val streamUrl = resolveAudioStreamUrl(videoId, forceRefresh = true)
+            ?: return@withContext StreamCheckResult(
+                isPlayable = false,
+                streamUrl = null,
+                message = "Tidak bisa diputar (server stream gagal)"
+            )
 
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@use
+        try {
+            val testRequest = Request.Builder()
+                .url(streamUrl)
+                .header("User-Agent", "SoundFlow-Android/1.0")
+                .header("Range", "bytes=0-1023")
+                .get()
+                .build()
 
-                    val responseStr = response.body?.string() ?: return@use
-                    val json = JSONObject(responseStr)
-                    val formats = json.optJSONArray("adaptiveFormats") ?: return@use
-
-                    var bestUrl: String? = null
-                    var bestBitrate = 0
-
-                    for (i in 0 until formats.length()) {
-                        val format = formats.optJSONObject(i) ?: continue
-                        val type = format.optString("type")
-                        val streamUrl = format.optString("url")
-                        val bitrate = format.optInt("bitrate", 0)
-
-                        if (type.startsWith("audio/") && streamUrl.isNotEmpty()) {
-                            if (bitrate > bestBitrate) {
-                                bestBitrate = bitrate
-                                bestUrl = streamUrl
-                            }
-                        }
-                    }
-
-                    if (bestUrl != null) {
-                        return@withContext bestUrl
-                    }
+            client.newCall(testRequest).execute().use { response ->
+                if (response.isSuccessful) {
+                    resolvedUrlCache[videoId] = Pair(streamUrl, System.currentTimeMillis())
+                    StreamCheckResult(
+                        isPlayable = true,
+                        streamUrl = streamUrl,
+                        message = "Bisa diputar ✓"
+                    )
+                } else {
+                    resolvedUrlCache.remove(videoId)
+                    StreamCheckResult(
+                        isPlayable = false,
+                        streamUrl = null,
+                        message = "Tidak bisa diputar (HTTP ${response.code})"
+                    )
                 }
-            } catch (e: Exception) {
-                continue
+            }
+        } catch (e: Exception) {
+            resolvedUrlCache.remove(videoId)
+            StreamCheckResult(
+                isPlayable = false,
+                streamUrl = null,
+                message = "Tidak bisa diputar (koneksi gagal)"
+            )
+        }
+    }
+
+    /**
+     * Dapatkan URL streaming audio langsung (M4A/Opus)
+     */
+    suspend fun resolveAudioStreamUrl(videoId: String, forceRefresh: Boolean = false): String? = withContext(Dispatchers.IO) {
+        if (!forceRefresh) {
+            val cached = resolvedUrlCache[videoId]
+            if (cached != null && (System.currentTimeMillis() - cached.second) < cacheTtlMs) {
+                return@withContext cached.first
             }
         }
+
+        // 1. Coba Invidious instances
+        for (baseUrl in invidiousResolvers) {
+            val resolved = resolveFromInvidious(baseUrl, videoId)
+            if (resolved != null) {
+                resolvedUrlCache[videoId] = Pair(resolved, System.currentTimeMillis())
+                return@withContext resolved
+            }
+        }
+
+        // 2. Fallback ke Piped instances
+        for (baseUrl in pipedResolvers) {
+            val resolved = resolveFromPiped(baseUrl, videoId)
+            if (resolved != null) {
+                resolvedUrlCache[videoId] = Pair(resolved, System.currentTimeMillis())
+                return@withContext resolved
+            }
+        }
+
         null
+    }
+
+    private fun resolveFromInvidious(baseUrl: String, videoId: String): String? {
+        return try {
+            val request = Request.Builder()
+                .url("$baseUrl/api/v1/videos/$videoId")
+                .header("User-Agent", "SoundFlow-Android/1.0")
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+
+                val responseStr = response.body?.string() ?: return null
+                val json = JSONObject(responseStr)
+                val formats = json.optJSONArray("adaptiveFormats") ?: return null
+
+                var bestUrl: String? = null
+                var bestBitrate = 0
+
+                for (i in 0 until formats.length()) {
+                    val format = formats.optJSONObject(i) ?: continue
+                    val type = format.optString("type")
+                    val streamUrl = format.optString("url")
+                    val bitrate = format.optInt("bitrate", 0)
+
+                    if (type.startsWith("audio/") && streamUrl.isNotEmpty() && bitrate > bestBitrate) {
+                        bestBitrate = bitrate
+                        bestUrl = streamUrl
+                    }
+                }
+                bestUrl
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun resolveFromPiped(baseUrl: String, videoId: String): String? {
+        return try {
+            val request = Request.Builder()
+                .url("$baseUrl/streams/$videoId")
+                .header("User-Agent", "SoundFlow-Android/1.0")
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+
+                val responseStr = response.body?.string() ?: return null
+                val json = JSONObject(responseStr)
+                val audioStreams = json.optJSONArray("audioStreams") ?: return null
+
+                var bestUrl: String? = null
+                var bestBitrate = 0
+
+                for (i in 0 until audioStreams.length()) {
+                    val streamObj = audioStreams.optJSONObject(i) ?: continue
+                    val streamUrl = streamObj.optString("url")
+                    val bitrate = streamObj.optInt("bitrate", 0)
+
+                    if (streamUrl.isNotEmpty() && bitrate > bestBitrate) {
+                        bestBitrate = bitrate
+                        bestUrl = streamUrl
+                    }
+                }
+                bestUrl
+            }
+        } catch (e: Exception) {
+            null
+        }
     }
 
     private fun parseDuration(text: String): Long {

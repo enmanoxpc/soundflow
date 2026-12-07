@@ -1,19 +1,23 @@
 package com.soundflow.music.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -31,7 +35,9 @@ fun LocalSongsScreen(
     songs: List<Song>,
     isScanning: Boolean,
     onRefreshScan: () -> Unit,
-    onSongClick: (Song) -> Unit
+    onSongClick: (List<Song>, Song) -> Unit,
+    onPlayRandomOnce: (List<Song>) -> Unit,
+    onPlayShuffleAll: (List<Song>) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
 
@@ -66,7 +72,7 @@ fun LocalSongsScreen(
             )
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         // Info filter & tombol Refresh
         Row(
@@ -89,7 +95,48 @@ fun LocalSongsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        // Tombol cepat: Acak Sekali & Shuffle Acak
+        if (filteredSongs.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onPlayRandomOnce(filteredSongs) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, PurplePrimary),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Casino,
+                        contentDescription = null,
+                        tint = PurplePrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Acak Sekali", color = TextPrimary, fontSize = 12.sp)
+                }
+
+                Button(
+                    onClick = { onPlayShuffleAll(filteredSongs) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PurplePrimary),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Shuffle,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Shuffle Acak", color = Color.White, fontSize = 12.sp)
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
 
         if (isScanning) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -112,7 +159,7 @@ fun LocalSongsScreen(
                 contentPadding = PaddingValues(bottom = 90.dp)
             ) {
                 items(filteredSongs) { song ->
-                    SongItemRow(song = song, onClick = { onSongClick(song) })
+                    SongItemRow(song = song, onClick = { onSongClick(filteredSongs, song) })
                 }
             }
         }
