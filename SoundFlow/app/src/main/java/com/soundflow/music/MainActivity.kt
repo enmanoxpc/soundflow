@@ -24,6 +24,7 @@ import com.soundflow.music.ui.AppTab
 import com.soundflow.music.ui.MainViewModel
 import com.soundflow.music.ui.components.AddToPlaylistDialog
 import com.soundflow.music.ui.components.BottomPlayerBar
+import com.soundflow.music.ui.components.EditMetadataDialog
 import com.soundflow.music.ui.screens.LocalSongsScreen
 import com.soundflow.music.ui.screens.PlaylistScreen
 import com.soundflow.music.ui.screens.StreamScreen
@@ -68,6 +69,7 @@ class MainActivity : ComponentActivity() {
 
                 val snackbarHostState = remember { SnackbarHostState() }
                 var songToAddToPlaylist by remember { mutableStateOf<Song?>(null) }
+                var songToEditMetadata by remember { mutableStateOf<Song?>(null) }
 
                 LaunchedEffect(toastMessage) {
                     toastMessage?.let { msg ->
@@ -163,7 +165,8 @@ class MainActivity : ComponentActivity() {
                                     onPlayRandomOnce = { list -> viewModel.playQueueRandomOnce(list) },
                                     onPlayShuffleAll = { list -> viewModel.playQueueShuffleAll(list) },
                                     onToggleFavorite = { viewModel.toggleFavorite(it) },
-                                    onAddToPlaylist = { songToAddToPlaylist = it }
+                                    onAddToPlaylist = { songToAddToPlaylist = it },
+                                    onEditMetadata = { songToEditMetadata = it }
                                 )
                             }
                             AppTab.STREAM -> {
@@ -237,6 +240,20 @@ class MainActivity : ComponentActivity() {
                         },
                         onCreateAndAdd = { name ->
                             viewModel.createPlaylistAndAddSong(name, song)
+                        }
+                    )
+                }
+
+                // Dialog Edit Metadata lagu lokal (Judul, Artis, Album)
+                songToEditMetadata?.let { song ->
+                    EditMetadataDialog(
+                        song = song,
+                        onDismiss = { songToEditMetadata = null },
+                        onSave = { newTitle, newArtist, newAlbum ->
+                            viewModel.updateLocalSongMetadata(song, newTitle, newArtist, newAlbum)
+                        },
+                        onReset = {
+                            viewModel.resetLocalSongMetadata(song)
                         }
                     )
                 }

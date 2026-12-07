@@ -199,3 +199,123 @@ fun AddToPlaylistDialog(
         }
     )
 }
+
+/**
+ * Dialog untuk mengedit metadata lagu lokal (Judul, Artis, Album)
+ */
+@Composable
+fun EditMetadataDialog(
+    song: Song,
+    onDismiss: () -> Unit,
+    onSave: (title: String, artist: String, album: String) -> Unit,
+    onReset: () -> Unit
+) {
+    var title by remember(song.id) { mutableStateOf(song.title) }
+    var artist by remember(song.id) { mutableStateOf(song.artist) }
+    var album by remember(song.id) { mutableStateOf(song.album) }
+
+    val fileName = remember(song.filePath) {
+        song.filePath?.substringAfterLast("/") ?: ""
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DarkSurface,
+        title = {
+            Column {
+                Text("Edit Metadata Lagu", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                if (fileName.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "File: $fileName",
+                        color = TextSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Judul Lagu", color = TextSecondary, fontSize = 12.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PurplePrimary,
+                        unfocusedBorderColor = DarkSurfaceVariant,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    )
+                )
+
+                OutlinedTextField(
+                    value = artist,
+                    onValueChange = { artist = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Artis / Penyanyi", color = TextSecondary, fontSize = 12.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PurplePrimary,
+                        unfocusedBorderColor = DarkSurfaceVariant,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    )
+                )
+
+                OutlinedTextField(
+                    value = album,
+                    onValueChange = { album = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Album", color = TextSecondary, fontSize = 12.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PurplePrimary,
+                        unfocusedBorderColor = DarkSurfaceVariant,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    )
+                )
+
+                TextButton(
+                    onClick = {
+                        onReset()
+                        onDismiss()
+                    },
+                    contentPadding = PaddingValues(0.dp)
+                ) {
+                    Text("Reset ke metadata asli file", color = PurpleAccent, fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val cleanTitle = title.trim().ifEmpty { song.title }
+                    val cleanArtist = artist.trim().ifEmpty { "Artis Tidak Dikenal" }
+                    val cleanAlbum = album.trim()
+                    onSave(cleanTitle, cleanArtist, cleanAlbum)
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = PurplePrimary),
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Text("Simpan", color = Color.White)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal", color = TextSecondary)
+            }
+        }
+    )
+}

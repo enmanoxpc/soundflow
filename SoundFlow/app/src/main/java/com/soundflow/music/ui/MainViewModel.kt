@@ -1,12 +1,15 @@
 package com.soundflow.music.ui
 
 import android.app.Application
+import android.content.ContentValues
 import android.net.Uri
+import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.soundflow.music.SoundFlowApp
 import com.soundflow.music.data.downloader.MusicDownloader
 import com.soundflow.music.data.local.AudioScanner
+import com.soundflow.music.data.local.CustomMetadataEntity
 import com.soundflow.music.data.local.FavoriteSongEntity
 import com.soundflow.music.data.local.PlaylistEntity
 import com.soundflow.music.data.local.PlaylistSongCrossRef
@@ -51,6 +54,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val database = (application as SoundFlowApp).database
     private val playlistDao = database.playlistDao()
     private val favoriteDao = database.favoriteDao()
+    private val customMetadataDao = database.customMetadataDao()
 
     val musicController = MusicController(application)
 
@@ -149,9 +153,89 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun loadLocalSongs() {
         viewModelScope.launch {
             _isScanning.value = true
-            val songs = audioScanner.scanLocalSongs()
-            _localSongs.value = songs
+            val scanned = audioScanner.scanLocalSongs()
+            val overrides = customMetadataDao.getAllMetadata().associateBy { it.songId }
+            val merged = scanned.map { song ->
+                val meta = overrides[song.id]
+                if (meta != null) {
+                    song.copy(
+                        title = meta.title,
+                        artist = meta.artist,
+                        album = meta.album
+                    )
+                } else {
+                    song
+                }
+            }
+            _localSongs.value = merged
             _isScanning.value = false
+        }
+    }
+
+    /**
+     * Edit metadata lagu lokal (Judul, Artis, Album).
+     * Disimpan permanen di database aplikasi (langsung sinkron ke Lagu HP, Favorit, & Playlist)
+     * sekaligus mencoba update ke MediaStore Android jika izin memungkinkan.
+     */
+    fun updateLocalSongMetadata(song: Song, newTitle: String, newArtist: String, newAlbum: String) {
+        viewModelScope.launch {
+            customMetadataDao.upsertMetadata(
+                CustomMetadataEntity(
+                    songId = song.id,
+                    title = newTitle,
+                    artist = newArtist,
+                    album = newAlbum
+                )
+            )
+            playlistDao.updateSongMetadataInPlaylists(song.id, newTitle, newArtist)
+            favoriteDao.updateFavoriteMetadata(song.id, newTitle, newArtist)
+
+            // Best-effort update ke MediaStore sistem (aman di Android 10-14 dengan try-catch)
+            try {
+                if (song.mediaUri.startsWith("content://")) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Audio.Media.TITLE, newTitle)
+                        put(MediaStore.Audio.Media.ARTIST, newArtist)
+                        put(MediaStore.Audio.Media.ALBUM, newAlbum)
+                    }
+                    getApplication<Application>().contentResolver.update(
+                        Uri.parse(song.mediaUri),
+                        values,
+                        null,
+                        null
+                    )
+                }
+            } catch (_: Exception) {
+                // Scoped Storage Android 11+ mungkin membatasi tulis MediaStore,
+                // namun metadata tetap tersimpan permanen di database lokal aplikasi.
+            }
+
+            _localSongs.value = _localSongs.value.map {
+                if (it.id == song.id) it.copy(title = newTitle, artist = newArtist, album = newAlbum)
+                else it
+            }
+            loadFavorites()
+            refreshOpenedPlaylist()
+            _toastMessage.value = "Metadata lagu diperbarui ✓"
+        }
+    }
+
+    /**
+     * Kembalikan metadata lagu lokal ke bawaan asli file
+     */
+    fun resetLocalSongMetadata(song: Song) {
+        viewModelScope.launch {
+            customMetadataDao.deleteMetadata(song.id)
+            val freshSongs = audioScanner.scanLocalSongs()
+            val original = freshSongs.find { it.id == song.id }
+            if (original != null) {
+                playlistDao.updateSongMetadataInPlaylists(song.id, original.title, original.artist)
+                favoriteDao.updateFavoriteMetadata(song.id, original.title, original.artist)
+            }
+            loadLocalSongs()
+            loadFavorites()
+            refreshOpenedPlaylist()
+            _toastMessage.value = "Metadata dikembalikan ke asli"
         }
     }
 

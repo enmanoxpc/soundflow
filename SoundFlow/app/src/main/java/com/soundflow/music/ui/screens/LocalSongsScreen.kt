@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FilterList
@@ -45,7 +46,8 @@ fun LocalSongsScreen(
     onPlayRandomOnce: (List<Song>) -> Unit,
     onPlayShuffleAll: (List<Song>) -> Unit,
     onToggleFavorite: (Song) -> Unit,
-    onAddToPlaylist: (Song) -> Unit
+    onAddToPlaylist: (Song) -> Unit,
+    onEditMetadata: (Song) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
 
@@ -173,7 +175,8 @@ fun LocalSongsScreen(
                         isFavorite = isFav,
                         onClick = { onSongClick(filteredSongs, song) },
                         onToggleFavorite = { onToggleFavorite(song) },
-                        onAddToPlaylist = { onAddToPlaylist(song) }
+                        onAddToPlaylist = { onAddToPlaylist(song) },
+                        onEditMetadata = { onEditMetadata(song) }
                     )
                 }
             }
@@ -187,7 +190,8 @@ fun SongItemRow(
     isFavorite: Boolean,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onAddToPlaylist: () -> Unit
+    onAddToPlaylist: () -> Unit,
+    onEditMetadata: () -> Unit
 ) {
     Surface(
         modifier = Modifier
@@ -237,26 +241,38 @@ fun SongItemRow(
             }
 
             IconButton(
+                onClick = onEditMetadata,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Edit,
+                    contentDescription = "Edit Metadata",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            IconButton(
                 onClick = onToggleFavorite,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(34.dp)
             ) {
                 Icon(
                     imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                     contentDescription = "Favorit",
                     tint = if (isFavorite) AccentRed else TextSecondary,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
             IconButton(
                 onClick = onAddToPlaylist,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(34.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.PlaylistAdd,
                     contentDescription = "Tambah ke Playlist",
                     tint = PurplePrimary,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(21.dp)
                 )
             }
         }
