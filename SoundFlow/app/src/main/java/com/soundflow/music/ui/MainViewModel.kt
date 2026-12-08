@@ -276,14 +276,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     private fun startAutoScreening(songs: List<Song>) {
         screeningJob?.cancel()
-        val targetSongs = songs.filter { !it.isLocal && it.youtubeVideoId != null }.take(15)
+        val targetSongs = songs.filter { !it.isLocal && it.youtubeVideoId != null }.take(8)
         if (targetSongs.isEmpty()) {
             _screeningProgress.value = null
             return
         }
 
         screeningJob = viewModelScope.launch {
-            val semaphore = Semaphore(3)
+            val semaphore = Semaphore(2)
             val checkedCounter = AtomicInteger(0)
             val total = targetSongs.size
             _screeningProgress.value = Pair(0, total)
@@ -486,9 +486,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onProgress = { progress ->
                     _downloadStatus.value = _downloadStatus.value + (song.id to "Mengunduh $progress%")
                 },
-                onCompleted = { file ->
+                onCompleted = { localUri ->
                     _downloadStatus.value = _downloadStatus.value + (song.id to "Tersimpan (Offline) ✓")
-                    val localUri = Uri.fromFile(file).toString()
                     viewModelScope.launch {
                         playlistDao.markSongAsOfflineInPlaylists(song.id, localUri)
                         favoriteDao.markFavoriteAsOffline(song.id, localUri)
